@@ -1,37 +1,50 @@
-from fastapi import FastAPI,HTTPException
+from fastapi import FastAPI,Depends,HTTPException
+from sqlalchemy.orm import Session 
+
+import models, schema
+from database import engine, session_local
+
+models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 
-lista_itens = ["celular", "notebook"]
 
-@app.get("/")
-def home():
-    return lista_itens
+#abre e fecha sessão 
+def get_db():
+    db = session_local()
+    try:
+        yield db
+    finally:
+        db.close()
 
-@app.post("/itens")
-def criar_item(nome_item: str):
-    lista_itens.append(nome_item)
-    return nome_item
+@app.get ("/itens", response_model=list[schema.Item])
+def  lista_item(db: Session = Depends(get_db)):
+    itens = db.query(models.Item).all()
+    return itens
 
-@app.put("/itens/{item_id}")
-def atualizar_item(item_id: int, nome_item: str):
-    if item_id < len(lista_itens):
-        lista_itens[item_id] = nome_item
-        return {"atualização":f"id: {item_id} nome: {nome_item}"}
-    else:
+@app.post("/itens", response_model=schema.Item)
+def criar_item(item: schema.ItemCreate, db: Session = Depends(get_db)):
+    novo_item = models.Item(nome = item.nome)
+    db.add(novo_item)
+    db.commit()
+    db.refresh(novo_item)
+    return novo_item
+
+@app.delete("/itens/{item_id}", response_model=schema.Item)
+def deletar_item(item_id: int, db: Session = Depends(get_db)):
+    consulta = db.query(models.Item).filter(models.Item.id == item_id).first()
+    if consulta is None:
         raise HTTPException(status_code=404, detail=f"Item {item_id} não encontrado")
+    db.delete(consulta)
+    db.commit()
+    return consulta
 
-@app.get("/itens/{item_id}")
-def item(item_id: int):
-    if item_id < len(lista_itens):
-        return {"id": item_id, "nome": lista_itens[item_id]}
-    else:
+@app.put("/itens/{item_id}", response_model=schema.Item)
+def atualizar_item(item_id: int,item: schema.ItemCreate, db: Session = Depends(get_db)):
+    consulta = db.query(models.Item).filter(models.Item.id == item_id).first()
+    if consulta is None:
         raise HTTPException(status_code=404, detail=f"Item {item_id} não encontrado")
-    
-@app.delete("/itens/{item_id}")
-def delete_item(item_id: int):
-    if item_id < len(lista_itens):
-        item_deletado = lista_itens.pop(item_id)
-        return {f"id:{item_id} nome: {item_deletado} deletado"}
-    else:
-        raise HTTPException(status_code=404, detail=f"Item {item_id} não encontrado")
+    consulta.nome = item.nome
+    db.commit()
+    db.refresh(consulta)
+    return consulta
